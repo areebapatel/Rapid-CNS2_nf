@@ -102,6 +102,7 @@ workflow {
     def mgmtBed      = file("${projectDir}/data/mgmt_hg38.bed", checkIfExists: true)
     def mgmtProbes   = file("${projectDir}/data/mgmt_probes.Rdata", checkIfExists: true)
     def mgmtModel    = file("${projectDir}/data/mgmt_137sites_mean_model.Rdata", checkIfExists: true)
+    def mgmtCpgs     = file("${projectDir}/data/mgmt_model_cpgs_hg38.tsv", checkIfExists: true)
     def topProbes    = file("${projectDir}/data/top_probes_hm450.Rdata", checkIfExists: true)
     def trainingData = file("${projectDir}/data/capper_top_100k_betas_binarised.Rdata", checkIfExists: true)
     def arrayFile    = file("${projectDir}/data/HM450.hg38.manifest.gencode.v22.Rdata", checkIfExists: true)
@@ -126,7 +127,7 @@ workflow {
     mgmtCovOk = mgmtCov.covOkFile.map { f -> f.text.trim() }
 
     mgmtPromoterMethyartist(bam, ref, mgmtCovOk, params.id)
-    mgmtPred(mgmtCovOk, mgmtScript, mgmtBed, mgmtProbes, mgmtModel, meth, params.id)
+    mgmtPred(mgmtCovOk, mgmtScript, mgmtBed, mgmtProbes, mgmtModel, mgmtCpgs, meth, params.id)
 
     // ---- Optional: MNP-Flex input preparation
     if (params.mnpFlex) {

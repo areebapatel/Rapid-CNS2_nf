@@ -591,6 +591,11 @@ later to collect it.
   to take the class with the highest uncalibrated score, so the two disagreed
   whenever recalibration changed the ranking. The TSV adds the top uncalibrated
   class and score; the votes file lists classes in the order of the decision.
+- **MGMT:** the model's 137 sites are strand-specific, but modkit
+  `--combine-strands` reports each CpG once at its + strand C, so only the 73
+  + strand sites were matched. `data/mgmt_model_cpgs_hg38.tsv` maps every site
+  to its CpG (79 CpGs); the status file and the report give the number of CpGs
+  assessed.
 
 ### 3.0.0
 

@@ -108,6 +108,7 @@ process mgmtPred {
         path(mgmtBed)
         path(mgmtProbes)
         path(mgmtModel)
+        path(mgmtCpgs)
         path(bedmethyl)
         val(id)
 
@@ -128,6 +129,7 @@ process mgmtPred {
             --input ${id}_mgmt.bed \
             --probes ${mgmtProbes} \
             --model ${mgmtModel} \
+            --cpgs ${mgmtCpgs} \
             --out_dir . \
             --sample ${id}
         """

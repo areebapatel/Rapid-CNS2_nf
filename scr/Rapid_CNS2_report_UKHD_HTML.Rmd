@@ -539,10 +539,16 @@ avg <- mgmt_file$average
 avg <- round(as.numeric(avg), 2)
 avg <- paste0(avg,"%")
 status <- mgmt_file$status
-cat('<div class="note-muted">MGMT promoter methylation status is assessed with a logistic regression model over the 137 most predictive CpG sites in the MGMT promoter region; the cutoff is 25%.</div>')
+cat('<div class="note-muted">MGMT promoter methylation status is assessed with a logistic regression model over the 137 most predictive strand-specific sites (79 CpGs) in the MGMT promoter region; the cutoff is 25%.</div>')
 cat('<div class="note">Average methylation = <strong>')
 cat(avg)
-cat('</strong></div><div class="note">Predicted MGMT promoter status = <strong>')
+if (all(c("cpgs_assessed", "cpgs_model") %in% names(mgmt_file))) {
+  cat('</strong> over <strong>', mgmt_file$cpgs_assessed, ' of ', mgmt_file$cpgs_model,
+      '</strong> model CpGs', sep = '')
+} else {
+  cat('</strong>')
+}
+cat('</div><div class="note">Predicted MGMT promoter status = <strong>')
 cat(status)
 cat('</strong></div>')
 ```
