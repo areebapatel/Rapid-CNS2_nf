@@ -584,6 +584,14 @@ later to collect it.
 
 ## 📝 Changelog
 
+### Unreleased
+
+- **Methylation class:** the calibrated classification TSV now reports the class
+  with the highest calibrated score, the same one the HTML report shows. It used
+  to take the class with the highest uncalibrated score, so the two disagreed
+  whenever recalibration changed the ranking. The TSV adds the top uncalibrated
+  class and score; the votes file lists classes in the order of the decision.
+
 ### 3.0.0
 
 A major update that modernises the toolchain and fixes a number of bugs.

@@ -165,35 +165,43 @@ methylation_matrix <- t(methylation_matrix)
 
 # Predict probabilities for each class
 predicted_probabilities <- predict(rf, rbind(methylation_matrix[, cols], methylation_matrix[, cols]), predict.all = FALSE)$predictions[1, ]
-max_probability <- predicted_probabilities[which(predicted_probabilities == max(predicted_probabilities))]
-predicted_class <- attr(max_probability, "name")
-
-# Prepare votes data frame
-votes_df <- data.frame(Frequency = predicted_probabilities)
-votes_df$Frequency <- votes_df$Frequency / sum(votes_df$Frequency) * 100
+predicted_probabilities <- predicted_probabilities[classes]
 
 # Apply recalibration to the predicted probabilities
-recalibrated_scores_list <- lapply(levels(ts$Dx), function(class_label) {
-  class_score <- predicted_probabilities[class_label]
+recalibrated_scores <- vapply(classes, function(class_label) {
   glm_model <- glm_models[[which(classes == class_label)]]
-  recalibrated_score <- predict(glm_model, newdata = data.frame(score = class_score), type = "response")
-  return(recalibrated_score)
-})
-recalibrated_scores <- unlist(recalibrated_scores_list)
+  unname(predict(glm_model,
+                 newdata = data.frame(score = predicted_probabilities[[class_label]]),
+                 type = "response"))
+}, numeric(1))
 normalized_recalibrated_scores <- recalibrated_scores / sum(recalibrated_scores)
-final_recalibrated_score <- normalized_recalibrated_scores[predicted_class]
 
-votes_df$Recalibrated_Frequency <- normalized_recalibrated_scores
-votes_df$Recalibrated_Frequency <- votes_df$Recalibrated_Frequency / sum(votes_df$Recalibrated_Frequency) * 100
+# One class is reported everywhere: the one with the highest calibrated score,
+# which is the score the HTML report shows. This file used to take the class
+# with the highest uncalibrated score instead, so whenever recalibration
+# changed the ranking the TSV and the report named different classes. Ties on
+# the calibrated score fall back to the uncalibrated one.
+class_order <- order(-normalized_recalibrated_scores, -predicted_probabilities)
+predicted_class <- classes[class_order[1]]
+initial_score <- predicted_probabilities[[predicted_class]]
+final_recalibrated_score <- normalized_recalibrated_scores[[predicted_class]]
+top_initial_class <- classes[which.max(predicted_probabilities)]
 
-votes_df <- votes_df[order(votes_df$Frequency), , drop = FALSE]
+# Votes, in the order of the decision: the first row is the reported class, so
+# the report's which.max() on the calibrated column picks the same one
+votes_df <- data.frame(Frequency = predicted_probabilities / sum(predicted_probabilities) * 100,
+                       Recalibrated_Frequency = normalized_recalibrated_scores * 100,
+                       row.names = classes)
+votes_df <- votes_df[class_order, , drop = FALSE]
 
 ### Save calibration report
 
 report <- paste(paste0("Number of features: ", rf$num.independent.variables), 
                 paste0("Predicted Class: ", predicted_class),
-                paste0("Initial Score: ", max_probability),
+                paste0("Initial Score: ", initial_score),
                 paste0("Calibrated Score: ", final_recalibrated_score),
+                paste0("Top Initial Class: ", top_initial_class),
+                paste0("Top Initial Score: ", max(predicted_probabilities)),
                 sep = "\n")
 write.table(report, file = paste0(opt$out_dir,"/",opt$sample,"_calibrated_classification.tsv"), row.names = F, col.names = F, quote = F)
 
