@@ -452,7 +452,16 @@ is annotated `upstream` and would otherwise be dropped) is always reported. A ro
 with `*` widens the gene set but still requires a coding change, so it does not
 readmit every intron of a large gene.
 
-Each variant carries its read depth and allele fraction from the Clair3 genotype.
+Annotation takes the whole Clair3 VCF and the filter requires `PASS` itself,
+after the hotspot check: a residue or coordinate-window hotspot that Clair3
+marks `LowQual` is still reported, and everything else, gene-level `*` rows
+included, needs `PASS`. Clair3 is a germline caller, though: subclonal variants
+it genotypes as reference are not in its VCF at all (TERT C228T mixed in at
+12-25% was called 0/0 every time), and candidates below its minimum allele
+fraction (8% for SNVs on ONT) are never considered.
+
+Each variant carries its read depth, allele fraction and Clair3 FILTER (the
+`Filter` column) from the Clair3 record.
 
 
 ### Copy number
@@ -596,6 +605,9 @@ later to collect it.
   + strand sites were matched. `data/mgmt_model_cpgs_hg38.tsv` maps every site
   to its CpG (79 CpGs); the status file and the report give the number of CpGs
   assessed.
+- **SNVs:** specific hotspots (e.g. TERT C228T/C250T, IDH1 R132) are reported
+  even when Clair3 marks them `LowQual`; a `Filter` column shows Clair3's
+  call. All other variants still require `PASS`.
 
 ### 3.0.0
 

@@ -310,8 +310,11 @@ workflow {
     clair3Model = detectClair3Model(bam, params.clair3Model ?: '')
                     .modelFile.map { f -> f.text.trim() }
     clairVcf = clair3(subset, ref, refIdx, panel, params.id, clair3Model).vcf
-    passVcf  = recodeVCF(clairVcf, params.id).passVcf
-    avinput  = convert2annovar(passVcf, params.annovarPath, params.id).avinput
+    // The PASS-only VCF is published for users; annotation and the report
+    // filter take every record, so that filter_report.R can keep a hotspot
+    // Clair3 marked LowQual or RefCall (PASS is enforced there for the rest).
+    recodeVCF(clairVcf, params.id)
+    avinput  = convert2annovar(clairVcf, params.annovarPath, params.id).avinput
     anno     = tableAnnovar(avinput, params.annovarPath, params.annovarDB, params.id,
                             params.annovarProtocol, params.annovarOperation).multianno
     snvTable = filterReport(filterReportScript, anno, cnsHotspots, params.id).dvReport
