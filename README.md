@@ -414,7 +414,7 @@ output/
 │   ├── <id>.sniffles2.vcf              # Sniffles2 calls
 │   ├── <id>_sniffles_annotsv.tsv       # AnnotSV annotation (a comment line if no SVs)
 │   ├── severus/                        # Severus calls + <id>.severus.vcf
-│   ├── <id>_severus_annotsv.tsv        # AnnotSV annotation
+│   ├── <id>_severus_annotsv.tsv        # AnnotSV annotation (a comment line if no SVs)
 │   ├── savana/                         # SAVANA tumour-only breakpoints
 │   └── fusions/                        # per-caller fusion screen (see below)
 ├── cnv/
@@ -623,6 +623,17 @@ later to collect it.
 - **SNVs:** specific hotspots (e.g. TERT C228T/C250T, IDH1 R132) are reported
   even when Clair3 marks them `LowQual`; a `Filter` column shows Clair3's
   call. All other variants still require `PASS`.
+- **MNP-Flex upload (breaking):** moved to the Epignostix user API v1.2.0. It
+  now takes an API token in `EPX_API_TOKEN` and a base URL in `EPX_API_URL`,
+  instead of `EPIGNOSTIX_USER` / `EPIGNOSTIX_PASSWORD`, and `--mnpFlexWorkflowId`
+  has no default because the ids are per account. `--mnpFlexTechnology` becomes
+  `Nanopore PromethION`. New: `--mnpFlexComment`, `--mnpFlexGroupId`,
+  `--mnpFlexRunParams`. Results now come from the analysis run, so
+  `scr/mnpflex_results.py` takes `--run-id`, and `<id>_results.json` with the
+  report PDF replaces `<id>_bundle_summary.json`.
+- **Structural variants:** a sample with no Sniffles2 or Severus calls no longer
+  fails the run. AnnotSV exits without writing its output when there is nothing
+  to annotate, so the pipeline writes a one-line table instead.
 
 ### 3.0.0
 
