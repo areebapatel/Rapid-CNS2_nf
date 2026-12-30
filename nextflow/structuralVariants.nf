@@ -91,13 +91,27 @@ process annotSV {
 
     script:
         // AnnotSV defaults to GRCh37; this pipeline is hg38 only.
+        //
+        // A VCF with no records, and one whose records AnnotSV all discards, both
+        // leave it exiting 0 without writing the output file. Write the table
+        // ourselves in that case: a sample with no SVs is a result, not a failure.
         """
-        AnnotSV \
-            -SVinputFile ${svVcf} \
-            -outputFile ${id}_${caller}_annotsv.tsv \
-            -outputDir . \
-            -genomeBuild GRCh38 \
-            -annotationsDir ${annotSvAnnot}
+        OUT=${id}_${caller}_annotsv.tsv
+
+        if grep -qv '^#' ${svVcf}; then
+            AnnotSV \
+                -SVinputFile ${svVcf} \
+                -outputFile \${OUT} \
+                -outputDir . \
+                -genomeBuild GRCh38 \
+                -annotationsDir ${annotSvAnnot}
+        else
+            echo "no structural variants in ${svVcf}: skipping AnnotSV" >&2
+        fi
+
+        if [ ! -s "\${OUT}" ]; then
+            printf '# no annotated structural variants for ${id} (${caller})\\n' > "\${OUT}"
+        fi
         """
 }
 
