@@ -33,7 +33,7 @@ process methylationClassification {
 }
 
 // Prepares the input file for the external MNP-Flex classifier.
-// Upload the resulting BED at https://app.epignostix.com
+// Upload the resulting BED on the Epignostix platform, or with --mnpFlexUpload
 process mnpFlex {
     label 'rapid_cns'
 
@@ -57,9 +57,9 @@ process mnpFlex {
 
 // Optional upload of the MNP-Flex input to the Epignostix research platform.
 //
-// Off by default; runs only with --mnpFlexUpload. Credentials are read from
-// EPIGNOSTIX_USER / EPIGNOSTIX_PASSWORD in the environment; do not put them in
-// a config file, which Nextflow copies into the task directory.
+// Off by default; runs only with --mnpFlexUpload. The API token is read from
+// EPX_API_TOKEN and the base URL from EPX_API_URL in the environment; do not
+// put them in a config file, which Nextflow copies into the task directory.
 process mnpFlexUpload {
     label 'rapid_cns'
 
@@ -74,19 +74,25 @@ process mnpFlexUpload {
         path "${id}_mnpflex_upload.json", emit: response, optional: true
 
     script:
-        def loc  = params.mnpFlexLocalisation ? "--localisation '${params.mnpFlexLocalisation}'" : ''
-        def diag = params.mnpFlexDiagnosis    ? "--diagnosis '${params.mnpFlexDiagnosis}'"       : ''
+        def api   = params.mnpFlexApi          ? "--api '${params.mnpFlexApi}'"                  : ''
+        def loc   = params.mnpFlexLocalisation ? "--localisation '${params.mnpFlexLocalisation}'" : ''
+        def diag  = params.mnpFlexDiagnosis    ? "--diagnosis '${params.mnpFlexDiagnosis}'"       : ''
+        def note  = params.mnpFlexComment      ? "--comment '${params.mnpFlexComment}'"           : ''
+        def group = params.mnpFlexGroupId      ? "--group-id ${params.mnpFlexGroupId}"            : ''
+        def runPars = params.mnpFlexRunParams
+            ? params.mnpFlexRunParams.split(',').collect { "--parameter '${it.trim()}'" }.join(' ')
+            : ''
         """
         python3 ${uploadScript} \
             --bed ${bed} \
             --sample ${id} \
-            --api ${params.mnpFlexApi} \
+            ${api} \
             --workflow-id ${params.mnpFlexWorkflowId} \
             --technology '${params.mnpFlexTechnology}' \
             --target-coverage '${params.mnpFlexCoverage}' \
             --extraction-type '${params.mnpFlexExtraction}' \
             --sex '${params.mnpFlexSex}' \
-            ${loc} ${diag} \
+            ${loc} ${diag} ${note} ${group} ${runPars} \
             --out ${id}_mnpflex_upload.json
         """
 }
@@ -106,16 +112,18 @@ process mnpFlexResults {
 
     output:
         path "${id}_mnpflex_predictions.tsv", emit: predictions, optional: true
-        path "${id}_bundle_summary.json",     emit: bundle,      optional: true
+        path "${id}_results.json",            emit: results,     optional: true
+        path "${id}_*.pdf",                                      optional: true
+        path "${id}_*.png",                                      optional: true
+        path "${id}_*.zip",                                      optional: true
 
     script:
+        def api = params.mnpFlexApi ? "--api '${params.mnpFlexApi}'" : ''
         """
-        # the API returns the new sample under 'sample_id'; 'id' is absent, and
-        # .get('id','') silently yielded an empty string that skipped the fetch
-        SAMPLE_ID=\$(python3 -c "import json;s=json.load(open('${uploadJson}'))['sample'];print(s.get('sample_id') or s.get('id') or '')")
-        if [ -n "\${SAMPLE_ID}" ]; then
-            python3 ${resultsScript} --sample-id "\${SAMPLE_ID}" \
-                --api ${params.mnpFlexApi} --outdir . --prefix ${id} \
+        RUN_ID=\$(python3 -c "import json;r=json.load(open('${uploadJson}')).get('run') or {};print(r.get('id') or '')")
+        if [ -n "\${RUN_ID}" ]; then
+            python3 ${resultsScript} --run-id "\${RUN_ID}" \
+                ${api} --outdir . --prefix ${id} \
                 --wait ${params.mnpFlexWait}
         fi
         """

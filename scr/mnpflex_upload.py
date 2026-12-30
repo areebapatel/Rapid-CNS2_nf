@@ -1,21 +1,37 @@
 #!/usr/bin/env python3
-"""Upload an MNP-Flex bed file to the Epignostix research platform.
+"""Upload an MNP-Flex bed file to the Epignostix research platform (user API v1).
 
-Credentials come from the environment (EPIGNOSTIX_USER, EPIGNOSTIX_PASSWORD)
-and are never passed as command-line arguments, so they do not appear in `ps`
-or in the Nextflow .command.* files.
+The token comes from the environment (EPX_API_TOKEN) and the base URL from
+EPX_API_URL or --api, so neither appears in `ps` or in the Nextflow .command.*
+files. Standard library only.
+
+Three steps, as in the vendor client: open an upload session, add the table as a
+sequencing sample, then start the workflow on it.
 
 Runs only when --mnpFlexUpload is set.
 """
 import argparse
 import json
-import mimetypes
 import os
+import re
 import sys
+import time
 import urllib.error
-import urllib.parse
 import urllib.request
-import uuid
+
+CHUNK = 8 * 1024 * 1024
+TIMEOUT = 120
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A resumable upload answers 308 with a Range header and no Location; keep
+    urllib from treating any 3xx as a redirect and re-sending the body."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+STORAGE = urllib.request.build_opener(NoRedirect)
 
 
 def die(msg, code=1):
@@ -23,55 +39,72 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def request(url, data=None, headers=None, method=None):
-    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=300) as r:
-            body = r.read().decode()
-            return r.status, json.loads(body) if body.strip() else {}
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode()[:400]
-        die(f"{method or 'GET'} {url} -> HTTP {e.code}: {detail}")
-    except urllib.error.URLError as e:
-        die(f"cannot reach {url}: {e.reason}")
+def api_call(url, token, body=None, method=None, headers=None, retries=4):
+    data = json.dumps(body).encode() if body is not None else None
+    hdr = {"Authorization": f"Bearer {token}"}
+    if data is not None:
+        hdr["Content-Type"] = "application/json"
+    hdr.update(headers or {})
+    req = urllib.request.Request(url, data=data, headers=hdr, method=method)
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                raw = r.read().decode()
+                return r.status, json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode()[:400]
+            wait = e.headers.get("Retry-After")
+            # the platform throttles uploads, run starts and result reads; it says
+            # how long to wait, and the vendor client waits rather than failing
+            if e.code in (429, 503) and wait and wait.isdigit() and attempt < retries - 1:
+                print(f"  rate limited, waiting {wait}s", file=sys.stderr)
+                time.sleep(int(wait) + 1)
+                continue
+            die(f"{method or 'GET'} {url} -> HTTP {e.code}: {detail}")
+        except urllib.error.URLError as e:
+            die(f"cannot reach {url}: {e.reason}")
+    die(f"{method or 'GET'} {url} kept being refused")
 
 
-def get_token(api, user, password):
-    form = urllib.parse.urlencode({
-        "grant_type": "password", "username": user, "password": password,
-    }).encode()
-    _, body = request(f"{api}/v1/auth/token", data=form,
-                      headers={"Content-Type": "application/x-www-form-urlencoded"},
-                      method="POST")
-    token = body.get("access_token")
-    if not token:
-        die("no access_token in the login response")
-    return token
-
-
-def multipart(fields, filename, filepath):
-    """Build a multipart/form-data body; the file is the 'bed_file' part."""
-    boundary = uuid.uuid4().hex
-    out = []
-    for k, v in fields.items():
-        if v is None:
+def send_chunks(url, content, granularity):
+    """PUT the table to the resumable upload URL. The URL carries its own
+    credential, so the API token is never sent there."""
+    total = len(content)
+    chunk = max(granularity, CHUNK // granularity * granularity)
+    offset = failures = 0
+    while True:
+        end = min(offset + chunk, total)
+        hdr = {"Content-Range": f"bytes {offset}-{end - 1}/{total}"} if total else {}
+        req = urllib.request.Request(url, data=content[offset:end], headers=hdr, method="PUT")
+        try:
+            with STORAGE.open(req, timeout=TIMEOUT) as r:
+                if r.status in (200, 201):
+                    return
+                code, rng = r.status, r.headers.get("Range", "")
+        except urllib.error.HTTPError as e:
+            code, rng = e.code, e.headers.get("Range", "")
+            if code in (200, 201):
+                return
+        except urllib.error.URLError:
+            code, rng = 0, ""
+        if code == 308:
+            m = re.match(r"bytes=0-(\d+)", rng)
+            offset, failures = (int(m.group(1)) + 1 if m else 0), 0
             continue
-        out.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode())
-    ctype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-    out.append(
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"bed_file\"; "
-        f"filename=\"{filename}\"\r\nContent-Type: {ctype}\r\n\r\n".encode())
-    with open(filepath, "rb") as fh:
-        out.append(fh.read())
-    out.append(f"\r\n--{boundary}--\r\n".encode())
-    return b"".join(out), f"multipart/form-data; boundary={boundary}"
+        if 400 <= code < 500 and code != 429:
+            die(f"upload refused by storage: HTTP {code}")
+        failures += 1
+        if failures > 6:
+            die(f"upload failed after {failures} attempts (last status {code})")
+        time.sleep(2 ** failures)
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--bed", required=True)
     p.add_argument("--sample", required=True)
-    p.add_argument("--api", default="https://app.epignostix.com/api")
+    p.add_argument("--api", default=os.environ.get("EPX_API_URL", ""),
+                   help="base URL of the user API; default $EPX_API_URL")
     p.add_argument("--workflow-id", type=int, required=True)
     p.add_argument("--technology", required=True)
     p.add_argument("--target-coverage", required=True)
@@ -80,49 +113,76 @@ def main():
     p.add_argument("--localisation")
     p.add_argument("--diagnosis")
     p.add_argument("--comment")
+    p.add_argument("--group-id", type=int, help="group the run is charged to")
+    p.add_argument("--parameter", action="append", default=[], metavar="KEY=VALUE",
+                   help="run parameter; repeatable")
     p.add_argument("--out", default="mnpflex_upload.json")
     a = p.parse_args()
 
-    user = os.environ.get("EPIGNOSTIX_USER")
-    password = os.environ.get("EPIGNOSTIX_PASSWORD")
-    if not user or not password:
-        die("EPIGNOSTIX_USER and EPIGNOSTIX_PASSWORD must be set in the environment")
+    token = os.environ.get("EPX_API_TOKEN")
+    if not token:
+        die("EPX_API_TOKEN must be set in the environment (profile page, tab 'API tokens')")
+    if not a.api:
+        die("no API base URL: set EPX_API_URL or pass --api (help page 'Using the API')")
     if not os.path.isfile(a.bed):
         die(f"bed file not found: {a.bed}")
 
-    api = a.api.rstrip("/")
-    token = get_token(api, user, password)
-    auth = {"Authorization": f"Bearer {token}"}
+    base = a.api.rstrip("/")
+    if base.endswith("/v1"):
+        base = base[:-3]
 
-    query = urllib.parse.urlencode({
+    params = {}
+    for item in a.parameter:
+        if "=" not in item:
+            die(f"--parameter needs KEY=VALUE, got {item!r}")
+        k, v = item.split("=", 1)
+        params[k.strip()] = v.strip()
+
+    name = os.path.basename(a.bed)
+    with open(a.bed, "rb") as fh:
+        content = fh.read()
+
+    _, upload = api_call(f"{base}/v1/uploads", token, method="POST",
+                         body={"kind": "sequencing_table", "size": len(content), "filename": name})
+    try:
+        send_chunks(upload["upload_url"], content, int(upload["chunk_granularity"]))
+    except SystemExit:
+        try:  # best effort; the session expires on its own after a day
+            api_call(f"{base}/v1/uploads/{upload['upload_id']}", token, method="DELETE", retries=1)
+        except SystemExit:
+            pass
+        raise
+
+    details = {
+        "upload_id": upload["upload_id"],
         "sample_identifier": a.sample,
-        "used_technology": a.technology,
+        "technology": a.technology,
         "target_coverage": a.target_coverage,
         "extraction_type": a.extraction_type,
         "sex": a.sex,
-        "workflow_id": a.workflow_id,
-        "keep_filename": "true",
-    })
-    body, ctype = multipart(
-        {"localisation": a.localisation, "diagnosis": a.diagnosis, "comment": a.comment},
-        os.path.basename(a.bed), a.bed)
-    status, sample = request(f"{api}/v1/mnpflex_sample?{query}", data=body,
-                             headers={**auth, "Content-Type": ctype}, method="PUT")
+        "localisation": a.localisation,
+        "diagnosis": a.diagnosis,
+        "comment": a.comment,
+    }
+    status, sample = api_call(f"{base}/v1/samples/sequencing", token, method="POST",
+                              body={k: v for k, v in details.items() if v is not None})
+    sample_id = sample.get("sample_id") or sample.get("id")
+    print(f"uploaded {a.bed} as sample {a.sample} "
+          f"(id={sample_id}, format={sample.get('format')}, HTTP {status})")
+    for w in sample.get("warnings") or []:
+        print(f"  warning: {w}", file=sys.stderr)
 
-    sample_id = sample.get("id") or sample.get("sample_id")
-    print(f"uploaded {a.bed} as sample {a.sample} (id={sample_id}, HTTP {status})")
-
-    # PUT already starts the workflow given in the query string, so only look up
-    # the run it created. Calling execute_workflow here returns 400 "already exists".
-    runs = []
+    run = {}
     if sample_id:
-        _, runs = request(f"{api}/v1/workflow_runs/by_entity/{sample_id}", headers=auth)
-    run = runs[0] if isinstance(runs, list) and runs else {}
-    if run:
-        print(f"workflow {run.get('workflow_id')} run {run.get('id')} ({run.get('status')})")
+        body = {"workflow_definition_id": a.workflow_id, "sample_id": sample_id,
+                "sample_type": "sequencing", "parameters": params}
+        if a.group_id:
+            body["group_id"] = a.group_id
+        _, run = api_call(f"{base}/v1/analysis-runs", token, method="POST", body=body)
+        print(f"workflow {run.get('workflow')} run {run.get('id')} ({run.get('status')})")
 
     with open(a.out, "w") as fh:
-        json.dump({"sample": sample, "workflow_run": run}, fh, indent=2)
+        json.dump({"sample": sample, "run": run}, fh, indent=2)
 
 
 if __name__ == "__main__":
