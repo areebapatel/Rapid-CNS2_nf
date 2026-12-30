@@ -412,7 +412,7 @@ output/
 │                           # report (with per-variant coverage and VAF)
 ├── sv/
 │   ├── <id>.sniffles2.vcf              # Sniffles2 calls
-│   ├── <id>_sniffles_annotsv.tsv       # AnnotSV annotation
+│   ├── <id>_sniffles_annotsv.tsv       # AnnotSV annotation (a comment line if no SVs)
 │   ├── severus/                        # Severus calls + <id>.severus.vcf
 │   ├── <id>_severus_annotsv.tsv        # AnnotSV annotation
 │   ├── savana/                         # SAVANA tumour-only breakpoints
