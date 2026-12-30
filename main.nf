@@ -135,9 +135,9 @@ if (params.help) {
        --snifflesMosaic       Run Sniffles2 in --mosaic (somatic) mode [default: true]
        --mnpFlex              Enable MNP-Flex classifier input preparation [default: true]
        --mnpFlexUpload        Submit the MNP-Flex bed through the Epignostix API
-                              and collect the results. Needs EPIGNOSTIX_USER and
-                              EPIGNOSTIX_PASSWORD in the environment; skipped
-                              with a warning if unset [default: false]
+                              and collect the results. Needs EPX_API_TOKEN and
+                              EPX_API_URL in the environment and --mnpFlexWorkflowId;
+                              skipped with a warning if unset [default: false]
        --publishBam           Publish the prepared full-flow-cell BAM (>150 GB)
                               [default: false]
        --runHumanVariation    Enable wf-human-variation SNP and SV pipeline [default: false]
@@ -197,15 +197,16 @@ if (params.annovarProtocol.split(',').size() != params.annovarOperation.split(',
           "annovarOperation (${params.annovarOperation.split(',').size()} entries) must be the same length"
 
 // The MNP-Flex upload is optional and gated on credentials: it runs only when
-// EPIGNOSTIX_USER and EPIGNOSTIX_PASSWORD are set. Without them the bed file is
-// still produced and can be uploaded by hand at app.epignostix.com.
+// EPX_API_TOKEN and a base URL are set. Without them the bed file is still
+// produced and can be uploaded by hand on the platform.
 mnpFlexCanUpload = params.mnpFlexUpload && params.mnpFlex &&
                    params.mnpFlexWorkflowId &&
-                   System.getenv('EPIGNOSTIX_USER') && System.getenv('EPIGNOSTIX_PASSWORD')
+                   System.getenv('EPX_API_TOKEN') &&
+                   (params.mnpFlexApi ?: System.getenv('EPX_API_URL'))
 
 if (params.mnpFlexUpload && !mnpFlexCanUpload)
-    log.warn "MNP-Flex upload skipped (no credentials or workflow id) - " +
-             "upload mnpflex/*.MNPFlex.input.bed manually at app.epignostix.com"
+    log.warn "MNP-Flex upload skipped (no EPX_API_TOKEN, no base URL or no workflow id) - " +
+             "upload mnpflex/*.MNPFlex.input.bed manually on the platform"
 
 include { prepareBam; subsetBam }                               from './nextflow/bamProcessing.nf'
 include { mosdepth }                                            from './nextflow/utils.nf'

@@ -48,7 +48,7 @@ and cloud platforms.
 - **Copy number from [CNVpytor](https://github.com/abyzovlab/CNVpytor) and SAVANA**, the latter absolute and corrected for
   tumour purity and ploidy
 - **Methylation**: Rapid-CNS² classifier and MGMT promoter status
-- **MNP-Flex**: input prepared for [app.epignostix.com](https://app.epignostix.com), and
+- **MNP-Flex**: input prepared for the Epignostix platform, and
   optionally submitted through its API with the classification returned
 - **HTML report** collecting all of the above
 
@@ -426,7 +426,7 @@ output/
 ├── mods/                   # modkit bedMethyl
 ├── mgmt/                   # MGMT coverage, status, methylartist plot
 ├── methylation_classification/         # votes, rf_details, calibrated scores
-├── mnpflex/                # <id>.MNPFlex.input.bed  (upload to app.epignostix.com)
+├── mnpflex/                # <id>.MNPFlex.input.bed  (upload on the platform)
 ├── coverage/               # mosdepth summaries
 ├── reports/                # IGV report
 ├── report/                 # <id>_Rapid-CNS2_report_lite.html (no IGV)
@@ -531,21 +531,21 @@ with the Heidelberg CNS classifier, covering 184 subclasses of the 2021 WHO
 classification.
 
 The pipeline prepares its input at `mnpflex/<id>.MNPFlex.input.bed` (on by
-default; disable with `--mnpFlex false`). Upload it yourself at
-[app.epignostix.com](https://app.epignostix.com), or - if you have an account
-and set the credentials below - let the pipeline submit it and collect the
-results for you.
+default; disable with `--mnpFlex false`). Upload it yourself on the platform,
+or - with an API token and the settings below - let the pipeline submit it and
+collect the results for you.
 
 #### Uploading through the API
 
-Optional and off by default. Set your website login in the environment of the
-shell that launches the run:
+Optional and off by default. Uses the user API v1: create a token on your
+profile page, tab "API tokens", and take the base URL from the help page
+"Using the API". Put both in the environment of the shell that launches the run:
 
 ```bash
-export EPIGNOSTIX_USER='you@institute.de'      # the app.epignostix.com login
-export EPIGNOSTIX_PASSWORD='...'
+export EPX_API_URL='https://...'               # base URL from the help page
+export EPX_API_TOKEN='epx_...'                 # profile page, tab "API tokens"
 
-nextflow run main.nf ... --mnpFlexUpload
+nextflow run main.nf ... --mnpFlexUpload --mnpFlexWorkflowId 21
 ```
 
 Keep them out of `nextflow.config` and `-c` files, which Nextflow copies into the
@@ -555,34 +555,49 @@ A batch script does not read `.bashrc`, so when submitting through LSF or SLURM
 either export the variables in the shell you submit *from*, or source your
 profile at the top of the launcher.
 
+The workflow id is not fixed and must be given. List the ids you may start, with
+their cost and their run parameters:
+
+```bash
+curl -H "Authorization: Bearer $EPX_API_TOKEN" \
+     "$EPX_API_URL/v1/workflows?sample_type=sequencing"
+```
+
 Sample metadata is sent alongside the file:
 
 | Parameter | Default |
 |-----------|---------|
 | `--savanaCnaArgs` | *(empty)* |
-| `--mnpFlexApi` | `https://app.epignostix.com/api` |
-| `--mnpFlexWorkflowId` | `18` |
-| `--mnpFlexTechnology` | `Nanopore sequencing- PromethION` |
+| `--mnpFlexApi` | unset, i.e. `$EPX_API_URL` |
+| `--mnpFlexWorkflowId` | unset, required for the upload |
+| `--mnpFlexTechnology` | `Nanopore PromethION` |
 | `--mnpFlexCoverage` | `>10X` |
 | `--mnpFlexExtraction` | `Frozen` |
 | `--mnpFlexSex` | `ND` |
-| `--mnpFlexLocalisation`, `--mnpFlexDiagnosis` | unset |
+| `--mnpFlexLocalisation`, `--mnpFlexDiagnosis`, `--mnpFlexComment` | unset |
+| `--mnpFlexGroupId` | unset, i.e. the default group |
+| `--mnpFlexRunParams` | unset, e.g. `'technology=VALUE'` (comma separated) |
 | `--mnpFlexWait` | `600` (seconds to wait for results) |
 
-The upload response is written to `mnpflex/<id>_mnpflex_upload.json`. The
-pipeline then polls for the analysis (up to `--mnpFlexWait`, default 600 s) and
-downloads the results:
+`--mnpFlexTechnology` is a detail of the sample. A workflow that needs the
+technology asks for it as a run parameter with values of its own: pass those
+through `--mnpFlexRunParams`.
+
+The upload response is written to `mnpflex/<id>_mnpflex_upload.json` and holds
+the sample and the run that was started. The pipeline then polls that run (up to
+`--mnpFlexWait`, default 600 s) and downloads its results:
 
 | File | Contents |
 |------|----------|
-| `<id>_mnpflex_predictions.tsv` | top classes with scores, classifier version, QC line |
-| `<id>_bundle_summary.json` | full classifier output |
-| `<id>_qc_*.json`, `<id>_mgmt_region_plot.json` | QC and MGMT plot data |
+| `<id>_mnpflex_predictions.tsv` | top classes with scores, classifier version, QC line, calls such as MGMT |
+| `<id>_results.json` | full result summary: classification, QC, calls, run and tasks |
+| `<id>_*.pdf` | the report |
+| `<id>_*.png`, `<id>_*.zip` | plot images and the CNV bundle |
 
 The top predictions appear in the report. Descriptions of the methylation
 classes are in [Cancer Cell (2025)](https://www.cell.com/cancer-cell/fulltext/S1535-6108(25)00495-7).
-If the analysis has not finished within `--mnpFlexWait`, the run still succeeds
-and the report omits the section; re-run `scr/mnpflex_results.py --sample-id <id>`
+If the run has not finished within `--mnpFlexWait`, the pipeline still succeeds
+and the report omits the section; re-run `scr/mnpflex_results.py --run-id <run>`
 later to collect it.
 
 ## 🆘 Help
